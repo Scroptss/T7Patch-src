@@ -8,6 +8,164 @@ const char* bad_str = "bad";
 
 namespace hooks {
 
+	namespace functions
+	{
+		constexpr uintptr_t senderRva = 0x1ED8680;
+		constexpr uintptr_t senderCallRva = 0x1ED8C6C;
+		constexpr uintptr_t serializeRva = 0x2887EF0;
+		constexpr uintptr_t serializeCallRva = 0x28F1517;
+		constexpr uintptr_t lobbyStateSerializeCallRva = 0x1EE9F67;
+		constexpr uintptr_t inviteSerializeCallRva = 0x1E72572;
+		constexpr uintptr_t localXuidRva = 0x1EBAD60;
+		constexpr uintptr_t infoSendRva = 0x1ED3D20;
+		constexpr uintptr_t infoSendCallRva = 0x1ED6488;
+		constexpr size_t infoMessageSize = 0x150;
+		constexpr size_t infoFirstLobby = 0x10;
+		constexpr size_t infoLobbySize = 0xA0;
+		constexpr size_t infoHostXuid = 0x08;
+		constexpr size_t infoAddress = 0x49;
+		constexpr size_t memberSize = 0x518;
+		constexpr size_t memberAddressOffset = 0x4ED;
+		constexpr size_t ipv4Offset = 0x1E;
+		using tLobbySendMemberInfo = bool(__fastcall*)(ControllerIndex_t, NetChanMsgType_e, LobbyModule, netadr_t, uint64_t, void*);
+		using tCommonAddrSerialize = void(__fastcall*)(const void*, char*);
+		using tLobbySendInfoResponse = bool(__fastcall*)(int, const uint64_t*, int, void*);
+		tLobbySendMemberInfo LobbySendMemberInfo = nullptr;
+		tCommonAddrSerialize CommonAddrSerialize = nullptr;
+		tLobbySendInfoResponse LobbySendInfoResponse = nullptr;
+
+		void RedactPrivateAddress(char* buffer)
+		{
+			for (size_t i = 0; i < 5; ++i)
+			{
+				auto p = reinterpret_cast<unsigned char*>(buffer) + i * 6;
+				if (p[0] == 10 || (p[0] == 172 && p[1] >= 16 && p[1] <= 31) ||
+					(p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254))
+				{
+					memset(p, 0, 4);
+				}
+			}
+		}
+
+		bool __fastcall hkLobbySendMemberInfo(ControllerIndex_t controller, NetChanMsgType_e channel, LobbyModule module,
+			netadr_t address, uint64_t xuid, void* message)
+		{
+			const auto isLocal = reinterpret_cast<bool(__fastcall*)(uint64_t)>(REBASE(localXuidRva));
+			if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(senderCallRva) + 5 &&
+				message && !isLocal(xuid))
+			{
+				alignas(8) unsigned char copy[memberSize];
+				memcpy(copy, message, sizeof(copy));
+				memset(copy + memberAddressOffset + ipv4Offset, 1, 4);
+				RedactPrivateAddress(reinterpret_cast<char*>(copy) + memberAddressOffset);
+				return LobbySendMemberInfo(controller, channel, module, address, xuid, copy);
+			}
+			return LobbySendMemberInfo(controller, channel, module, address, xuid, message);
+		}
+
+		void __fastcall hkCommonAddrSerialize(const void* common, char* buffer)
+		{
+			CommonAddrSerialize(common, buffer);
+			if (common && buffer &&
+				*(reinterpret_cast<const unsigned char*>(common) + 0xB0) &&
+				(reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(serializeCallRva) + 5 ||
+				 reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(lobbyStateSerializeCallRva) + 5 ||
+				 reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(inviteSerializeCallRva) + 5))
+			{
+				RedactPrivateAddress(buffer);
+				if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(inviteSerializeCallRva) + 5 ||
+					reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(serializeCallRva) + 5)
+					memset(buffer + ipv4Offset, 1, 4);
+			}
+		}
+
+		bool __fastcall hkLobbySendInfoResponse(int controller, const uint64_t* recipients, int count, void* message)
+		{
+			if (!message ||
+				reinterpret_cast<uintptr_t>(_ReturnAddress()) != REBASE(infoSendCallRva) + 5)
+				return LobbySendInfoResponse(controller, recipients, count, message);
+
+			const auto isLocal = reinterpret_cast<bool(__fastcall*)(uint64_t)>(REBASE(localXuidRva));
+
+			if (!recipients || count != 1)
+			{
+				return LobbySendInfoResponse(controller, recipients, count, message);
+			}
+			for (int i = 0; i < count; ++i)
+			{
+				if (!recipients[i] || isLocal(recipients[i]))
+				{
+					return LobbySendInfoResponse(controller, recipients, count, message);
+				}
+			}
+
+			alignas(8) unsigned char copy[infoMessageSize];
+			memcpy(copy, message, sizeof(copy));
+			for (size_t i = 0; i < 2; ++i)
+			{
+				auto lobby = copy + infoFirstLobby + i * infoLobbySize;
+				uint64_t hostXuid;
+				memcpy(&hostXuid, lobby + infoHostXuid, sizeof(hostXuid));
+				if (!lobby[0] || !isLocal(hostXuid)) continue;
+				auto address = reinterpret_cast<char*>(lobby + infoAddress);
+				RedactPrivateAddress(address);
+				memset(address + ipv4Offset, 1, 4);
+			}
+			return LobbySendInfoResponse(controller, recipients, count, copy);
+		}
+
+		bool MatchesIpPrivacyCall(uintptr_t site, uintptr_t target)
+		{
+			const auto p = reinterpret_cast<const unsigned char*>(site);
+			int32_t displacement;
+			memcpy(&displacement, p + 1, sizeof(displacement));
+			return p[0] == 0xE8 && site + 5 + static_cast<int64_t>(displacement) == target;
+		}
+
+		void InstallIpPrivacyHooks()
+		{
+			if (!bo3::supported_build())
+			{
+				return;
+			}
+			const unsigned char senderBytes[] = { 0x40, 0x53, 0x55, 0x56, 0x57, 0xB8, 0xC8, 0x00, 0x02, 0x00 };
+			const unsigned char serializerBytes[] = { 0x40, 0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xE0, 0x00, 0x00, 0x00 };
+			const unsigned char localBytes[] = { 0x48, 0x8B, 0xD1, 0x48, 0x85, 0xC9, 0x74, 0x1F };
+			const unsigned char infoBytes[] = { 0x40, 0x53, 0x55, 0x56, 0x57, 0xB8, 0x98, 0x00, 0x02, 0x00 };
+			if (memcmp((void*)REBASE(senderRva), senderBytes, sizeof(senderBytes)) ||
+				memcmp((void*)REBASE(serializeRva), serializerBytes, sizeof(serializerBytes)) ||
+				memcmp((void*)REBASE(localXuidRva), localBytes, sizeof(localBytes)) ||
+				memcmp((void*)REBASE(infoSendRva), infoBytes, sizeof(infoBytes)) ||
+				!MatchesIpPrivacyCall(REBASE(senderCallRva), REBASE(senderRva)) ||
+				!MatchesIpPrivacyCall(REBASE(lobbyStateSerializeCallRva), REBASE(serializeRva)) ||
+				!MatchesIpPrivacyCall(REBASE(inviteSerializeCallRva), REBASE(serializeRva)) ||
+				!MatchesIpPrivacyCall(REBASE(infoSendCallRva), REBASE(infoSendRva)) ||
+				!MatchesIpPrivacyCall(REBASE(serializeCallRva), REBASE(serializeRva)))
+			{
+				return;
+			}
+			if (MH_CreateHook((void*)REBASE(senderRva), hkLobbySendMemberInfo, (void**)&LobbySendMemberInfo) != MH_OK)
+			{
+				return;
+			}
+			if (MH_CreateHook((void*)REBASE(serializeRva), hkCommonAddrSerialize, (void**)&CommonAddrSerialize) != MH_OK)
+			{
+				MH_RemoveHook((void*)REBASE(senderRva));
+				LobbySendMemberInfo = nullptr;
+				return;
+			}
+			if (MH_CreateHook((void*)REBASE(infoSendRva), hkLobbySendInfoResponse, (void**)&LobbySendInfoResponse) != MH_OK)
+			{
+				MH_RemoveHook((void*)REBASE(serializeRva));
+				MH_RemoveHook((void*)REBASE(senderRva));
+				CommonAddrSerialize = nullptr;
+				LobbySendMemberInfo = nullptr;
+				return;
+			}
+		}
+	}
+
+
 	// From Scropts-QOL
 	const std::vector<uintptr_t> isModLoadedAddrs =
 	{
@@ -55,7 +213,6 @@ namespace hooks {
 
 	namespace functions
 	{
-
 		__int64 hkLiveInventory_GetItemQuantity(ControllerIndex_t controllerIndex, int itemId) {
 
 			#if SPOOF_UNLOCK
@@ -1082,6 +1239,7 @@ namespace hooks {
 
 	void ApplyHooks()
 	{
+		functions::InstallIpPrivacyHooks();
 		campaign_fixes::InstallHooks();
 		lua_symbols::InstallHooks();
 		MH_CreateHook((LPVOID)REBASE(0x1EEA560), functions::hkLobbyMsgRW_PrepWriteMsg, (LPVOID*)&LobbyMsgRW_PrepWriteMsg);
