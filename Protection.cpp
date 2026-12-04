@@ -1285,7 +1285,7 @@ int Protection::MSG_LobbyState_Package_Inspect(char* __this, char* lobbyMsg)
             && LobbyMsgRW_PackageUInt64(lobbyMsg, STR(lobbyid), (unsigned __int64*)(offset2 + 48))
             && LobbyMsgRW_PackageInt(lobbyMsg, STR(connectbit), (__int32*)(offset2 + 1108))
             && LobbyMsgRW_PackageInt(lobbyMsg, STR(score), (__int32*)(offset2 + 1104))
-            && LobbyMsgRW_PackageGlob(lobbyMsg, STR(address), (char*)(offset2 + 1113), 37)
+            && LobbyMsgRW_PackageGlob(lobbyMsg, STR(address), (char*)(offset2 + 1113), 37, 37)
             && LobbyMsgRW_PackageInt(lobbyMsg, STR(qport), (__int32*)(offset2 + 56))
             && LobbyMsgRW_PackageUChar(lobbyMsg, STR(band), (char*)(offset2 + 60))
             && LobbyMsgRW_PackageUInt(lobbyMsg, STR(netsrc), (unsigned __int32*)(offset2 + 1152))
@@ -1413,7 +1413,7 @@ int Protection::MSG_LobbyStateGame_Package_Inspect(char* __this, char* lobbyMsg)
         packageOK = packageOK
             && LobbyMsgRW_PackageInt(lobbyMsg, STR(plistid), (__int32*)(_this + 7126))
             && LobbyMsgRW_PackageInt(lobbyMsg, STR(plistcurr), (__int32*)(_this + 7127))
-            && LobbyMsgRW_PackageGlob(lobbyMsg, STR(plistentries), (char*)_this + 28512, 8)
+            && LobbyMsgRW_PackageGlob(lobbyMsg, STR(plistentries), (char*)_this + 28512, 8, 8)
             && LobbyMsgRW_PackageUChar(lobbyMsg, STR(plistnext), (char*)_this + 28520)
             && LobbyMsgRW_PackageUChar(lobbyMsg, STR(plistprev), (char*)_this + 28521)
             && LobbyMsgRW_PackageUChar(lobbyMsg, STR(plistprevcount), (char*)_this + 28522);
@@ -1688,34 +1688,35 @@ int Protection::MSG_InfoResponseSafe(Msg_InfoResponse* infoResponse, LobbyMsg* l
     bool hasNextElement2 = false;
     for (__int32 cResponse = 0; hasNextElement && (cResponse < 2); cResponse++)
     {
+        auto& lobby = infoResponse->lobby[cResponse];
         LobbyMsgRW_PackageArrayStart(lm, "lobbies");
 
         hasNextElement2 = LobbyMsgRW_PackageElement(lm, true);
         for (__int32 i = 0; hasNextElement2 && (i < 2); i++)
         {
-            packIsOK = packIsOK && LobbyMsgRW_PackageBool(lm, "valid", &infoResponse->lobby[cResponse].isValid);
+            packIsOK = packIsOK && LobbyMsgRW_PackageBool(lm, "valid", &lobby.isValid);
 
             if (!packIsOK)
             {
                 return 2;
             }
 
-            if (!infoResponse->lobby[cResponse].isValid)
+            if (!lobby.isValid)
             {
                 hasNextElement2 = LobbyMsgRW_PackageElement(lm, (i < 2));
                 continue;
             }
 
             packIsOK = packIsOK
-                && LobbyMsgRW_PackageXuid(lm, "hostxuid", (unsigned __int64*)&infoResponse->lobby[cResponse].hostXuid)
-                && LobbyMsgRW_PackageString(lm, "hostname", infoResponse->lobby[cResponse].hostName, 32)
-                && LobbyMsgRW_PackageInt(lm, "networkmode", &infoResponse->lobby[cResponse].lobbyParams.networkMode)
-                && LobbyMsgRW_PackageInt(lm, "mainmode", &infoResponse->lobby[cResponse].lobbyParams.mainMode)
-                && LobbyMsgRW_PackageGlob(lm, "secid", (char*)&infoResponse->lobby[cResponse].secId.id, 8)
-                && LobbyMsgRW_PackageGlob(lm, "seckey", infoResponse->lobby[cResponse].secKey.ab, 16)
-                && LobbyMsgRW_PackageGlob(lm, "addrbuff", infoResponse->lobby[cResponse].serializedAdr.addrBuf, 37)
-                && LobbyMsgRW_PackageString(lm, "ugcName", infoResponse->lobby[cResponse].ugcName, 32)
-                && LobbyMsgRW_PackageUInt(lm, "ugcVersion", (unsigned __int32*)&infoResponse->lobby[cResponse].ugcVersion);
+                && LobbyMsgRW_PackageXuid(lm, "hostxuid", (unsigned __int64*)&lobby.hostXuid)
+                && LobbyMsgRW_PackageString(lm, "hostname", lobby.hostName, sizeof(lobby.hostName))
+                && LobbyMsgRW_PackageInt(lm, "networkmode", &lobby.lobbyParams.networkMode)
+                && LobbyMsgRW_PackageInt(lm, "mainmode", &lobby.lobbyParams.mainMode)
+                && LobbyMsgRW_PackageGlob(lm, "secid", reinterpret_cast<char*>(&lobby.secId.id), 8, sizeof(lobby.secId.id))
+                && LobbyMsgRW_PackageGlob(lm, "seckey", lobby.secKey.ab, 16, sizeof(lobby.secKey.ab))
+                && LobbyMsgRW_PackageGlob(lm, "addrbuff", lobby.serializedAdr.addrBuf, 37, sizeof(lobby.serializedAdr.addrBuf))
+                && LobbyMsgRW_PackageString(lm, "ugcName", lobby.ugcName, sizeof(lobby.ugcName))
+                && LobbyMsgRW_PackageUInt(lm, "ugcVersion", (unsigned __int32*)&lobby.ugcVersion);
 
             if (!packIsOK)
             {

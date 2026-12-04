@@ -8,18 +8,18 @@ namespace Iat_hook_
 	uintptr_t detour_iat_ptr(const char* function, void* newfunction, HMODULE module = 0);
 };
 
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageInt)(void* lobbyMsg, const char* key, int32_t* val);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageUChar)(void* lobbyMsg, const char* key, char* val);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageString)(void* lobbyMsg, const char* key, const char* val, int maxLength);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageXuid)(void* lobbyMsg, const char* key, unsigned __int64* val);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageBool)(void* lobbyMsg, const char* key, char* val);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageUInt)(void* lobbyMsg, const char* key, unsigned __int32* val);
+typedef bool(__fastcall* tLobbyMsgRW_PackageInt)(void* lobbyMsg, const char* key, int32_t* val);
+typedef bool(__fastcall* tLobbyMsgRW_PackageUChar)(void* lobbyMsg, const char* key, char* val);
+typedef bool(__fastcall* tLobbyMsgRW_PackageString)(void* lobbyMsg, const char* key, const char* val, int maxLength);
+typedef bool(__fastcall* tLobbyMsgRW_PackageXuid)(void* lobbyMsg, const char* key, unsigned __int64* val);
+typedef bool(__fastcall* tLobbyMsgRW_PackageBool)(void* lobbyMsg, const char* key, char* val);
+typedef bool(__fastcall* tLobbyMsgRW_PackageUInt)(void* lobbyMsg, const char* key, unsigned __int32* val);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageShort)(void* lobbyMsg, const char* key, __int16* val);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageUShort)(void* lobbyMsg, const char* key, unsigned __int16* val);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageUInt64)(void* lobbyMsg, const char* key, unsigned __int64* val);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageArrayStart)(void* lobbyMsg, const char* key);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageElement)(void* lobbyMsg, BOOL addElement);
-typedef BOOL(__fastcall* tLobbyMsgRW_PackageGlob)(void* lobbyMsg, const char* key, const char* val, int maxLength);
+typedef bool(__fastcall* tLobbyMsgRW_PackageElement)(void* lobbyMsg, bool addElement);
+typedef bool(__fastcall* tLobbyMsgRW_PackageGlob)(void* lobbyMsg, const char* key, char* val, int length, size_t capacity);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageFloat)(void* lobbyMsg, const char* key, float* val);
 typedef BOOL(__fastcall* tLobbyMsgRW_PackageChar)(void* lobbyMsg, const char* key, char* val);
 typedef BOOL(__fastcall* tLobbyJoin_Reserve)(__int32 controllerIndex, JoinPartyMember* members, int memberCount, __int64 clientJoinNonce, __int64 probedXuid, __int64* outKey);
