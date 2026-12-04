@@ -33,6 +33,7 @@ namespace hooks {
 		tLobbySendMemberInfo LobbySendMemberInfo = nullptr;
 		tCommonAddrSerialize CommonAddrSerialize = nullptr;
 		tLobbySendInfoResponse LobbySendInfoResponse = nullptr;
+		thread_local uint64_t inviteRecipientXuid = 0;
 
 		void RedactPrivateAddress(char* buffer)
 		{
@@ -56,8 +57,9 @@ namespace hooks {
 			{
 				alignas(8) unsigned char copy[memberSize];
 				memcpy(copy, message, sizeof(copy));
-				memset(copy + memberAddressOffset + ipv4Offset, 1, 4);
 				RedactPrivateAddress(reinterpret_cast<char*>(copy) + memberAddressOffset);
+				if (!Protection::IsFriendByXUIDUncached(xuid))
+					memset(copy + memberAddressOffset + ipv4Offset, 1, 4);
 				return LobbySendMemberInfo(controller, channel, module, address, xuid, copy);
 			}
 			return LobbySendMemberInfo(controller, channel, module, address, xuid, message);
@@ -66,15 +68,15 @@ namespace hooks {
 		void __fastcall hkCommonAddrSerialize(const void* common, char* buffer)
 		{
 			CommonAddrSerialize(common, buffer);
+			const auto returnAddress = reinterpret_cast<uintptr_t>(_ReturnAddress());
+			const bool invite = returnAddress == REBASE(inviteSerializeCallRva) + 5;
+			const bool handshake = returnAddress == REBASE(serializeCallRva) + 5;
 			if (common && buffer &&
 				*(reinterpret_cast<const unsigned char*>(common) + 0xB0) &&
-				(reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(serializeCallRva) + 5 ||
-				 reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(lobbyStateSerializeCallRva) + 5 ||
-				 reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(inviteSerializeCallRva) + 5))
+				(invite || handshake || returnAddress == REBASE(lobbyStateSerializeCallRva) + 5))
 			{
 				RedactPrivateAddress(buffer);
-				if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(inviteSerializeCallRva) + 5 ||
-					reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(serializeCallRva) + 5)
+				if (handshake || (invite && !Protection::IsFriendByXUIDUncached(inviteRecipientXuid)))
 					memset(buffer + ipv4Offset, 1, 4);
 			}
 		}
@@ -87,18 +89,16 @@ namespace hooks {
 
 			const auto isLocal = reinterpret_cast<bool(__fastcall*)(uint64_t)>(REBASE(localXuidRva));
 
-			if (!recipients || count != 1)
+			if (!recipients || count <= 0)
 			{
 				return LobbySendInfoResponse(controller, recipients, count, message);
 			}
-			for (int i = 0; i < count; ++i)
+			if (count == 1 && isLocal(recipients[0]))
 			{
-				if (!recipients[i] || isLocal(recipients[i]))
-				{
-					return LobbySendInfoResponse(controller, recipients, count, message);
-				}
+				return LobbySendInfoResponse(controller, recipients, count, message);
 			}
 
+			const bool sharePublicAddress = count == 1 && Protection::IsFriendByXUIDUncached(recipients[0]);
 			alignas(8) unsigned char copy[infoMessageSize];
 			memcpy(copy, message, sizeof(copy));
 			for (size_t i = 0; i < 2; ++i)
@@ -109,7 +109,8 @@ namespace hooks {
 				if (!lobby[0] || !isLocal(hostXuid)) continue;
 				auto address = reinterpret_cast<char*>(lobby + infoAddress);
 				RedactPrivateAddress(address);
-				memset(address + ipv4Offset, 1, 4);
+				if (!sharePublicAddress)
+					memset(address + ipv4Offset, 1, 4);
 			}
 			return LobbySendInfoResponse(controller, recipients, count, copy);
 		}
@@ -363,6 +364,13 @@ namespace hooks {
 				}
 			}
 
+			struct InviteRecipientScope
+			{
+				uint64_t previous = inviteRecipientXuid;
+				~InviteRecipientScope() { inviteRecipientXuid = previous; }
+			} recipientScope;
+			inviteRecipientXuid = recepientXUID;
+
 			return LiveInvites_SendJoinInfo(controllerIndex, recepientXUID, a3);
 
 		}
@@ -425,6 +433,11 @@ namespace hooks {
 		
 		const char* __fastcall hkCL_GetConfigString(std::int32_t configStringIndex)
 		{
+			constexpr std::int32_t configStringOffsetCount = 7260;
+			if (configStringIndex < 0 || configStringIndex >= configStringOffsetCount)
+			{
+				return "";
+			}
 
 			constexpr auto mspreload_command = "mspreload";
 			std::vector<int> config_strings = { 3514, 3627 };
@@ -682,61 +695,61 @@ namespace hooks {
 			return false; // Block all instant messages from this source
 		}
 
-		__int64 hkdwInstantDispatchMessage(__int64 senderXuid, unsigned int controllerIndex, const char* message, unsigned int messageSize)
+		bool hkdwInstantDispatchMessage(__int64 senderXuid, unsigned int controllerIndex, const char* message, unsigned int messageSize)
 		{
+			constexpr unsigned int headerSize = 2;
+			char data[2048]{};
+			if (!message || controllerIndex > CONTROLLER_INDEX_2 ||
+				messageSize <= headerSize || messageSize >= sizeof(data) + headerSize)
+			{
+				return false;
+			}
+
 			msg_t msg{};
 			MSG_InitReadOnly(&msg, message, messageSize);
 			MSG_BeginReading(&msg);
-
-			bool is_valid_packet = true;
-			BYTE packetType = 0;
-
-			if (MSG_ReadByte(&msg) == '1')
+			if (MSG_ReadByte(&msg) != '1' || msg.overflowed)
 			{
-				packetType = MSG_ReadByte(&msg);
+				return false;
 			}
 
-			char* msgData = *(char**)(message + 8);
-			__int32 msgSize = *(__int32*)(message + 0x1C);
-			__int32 msgRead = *(__int32*)(message + 0x24);
-			const auto remainingSize = msgSize - msgRead;
-
-			// check packet for the following cases:
-			if (packetType == 0x65 || packetType == 0x6D) // cbuf
-			{
-				is_valid_packet = false;
-			}
-			else if (packetType == 0x66) // is a joinRequest
+			const auto packetType = MSG_ReadByte(&msg);
+			if (msg.overflowed || msg.readcount >= msg.cursize || packetType == 0x65 || packetType == 0x6D)
 			{		
-				if ((msgSize - msgRead) != 0x64) // has a bad message size which leads to error message
-				{
-					is_valid_packet = false;
-				}
-
-				char* packetData = msgData + msgRead;
-				if (is_valid_packet && !*(__int32*)packetData) // msg_type_join_request which leads to crash
-				{
-					is_valid_packet = false;
-				}
+				return false;
 			}
 
-			if (is_valid_packet && (packetType == 0x68) && Protection::CheckPendingInfoRequests(senderXuid, (msg_t*)message))
+			const auto size = msg.cursize - msg.readcount;
+			if (size >= sizeof(data))
 			{
-				return 0;
+				return false;
 			}
 
-			if (is_valid_packet)
+			MSG_ReadData(&msg, data, size);
+			if (msg.overflowed)
 			{
-				if (const auto size{ msg.cursize - msg.readcount }; size < 2048u)
-				{
-					char data[2048] = { 0 };
-					MSG_ReadData(&msg, data, size);
-					return LobbyMsg_HandleIM(0, senderXuid, data, size);
-				}
-				
+				return false;
 			}
 
-			return 0;
+			if (packetType == 0x66)
+			{
+				if (size != 0x64)
+				{
+					return false;
+				}
+				uint32_t joinType;
+				memcpy(&joinType, data, sizeof(joinType));
+				if (!joinType)
+				{
+					return false;
+				}
+			}
+
+			if (Protection::ShouldDropLobbyInstantMessage(senderXuid, data, size))
+			{
+				return false;
+			}
+			return LobbyMsg_HandleIM(controllerIndex, senderXuid, data, size);
 		}
 
 		__int64 __fastcall hkLivePresence_Serialize(__int64 a1, __int64 a2)

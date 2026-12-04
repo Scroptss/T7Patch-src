@@ -26,7 +26,6 @@ tLobbyMsgRW_PackageElement Protection::LobbyMsgRW_PackageElement = NULL;
 tLobbyMsgRW_PackageGlob Protection::LobbyMsgRW_PackageGlob = NULL;
 tMsgMutableClientInfo_Package Protection::MsgMutableClientInfo_Package = NULL;
 tProbeLobbyInfo Protection::ProbeLobbyInfo = NULL;
-tdwInstantHandleLobbyMessage Protection::dwInstantHandleLobbyMessage = NULL;
 tNET_OutOfBandPrint Protection::NET_OutOfBandPrint = NULL;
 tdwCommonAddrToNetadr Protection::dwCommonAddrToNetadr = NULL;
 tdwRegisterSecIDAndKey Protection::dwRegisterSecIDAndKey = NULL;
@@ -42,7 +41,6 @@ tCom_ControllerIndex_GetLocalClientNum Protection::Com_ControllerIndex_GetLocalC
 tCom_LocalClient_GetNetworkID Protection::Com_LocalClient_GetNetworkID = NULL;
 tNET_OutOfBandData Protection::NET_OutOfBandData = NULL;
 tLobbyMsgTransport_SendToAdr Protection::LobbyMsgTransport_SendToAdr = NULL;
-tMSG_ReadData Protection::MSG_ReadData = NULL;
 tLobbyMsgRW_PrepReadData Protection::LobbyMsgRW_PrepReadData = NULL;
 tMSG_InfoResponse Protection::MSG_InfoResponse = NULL;
 tLobbyMsgRW_PackageChar Protection::LobbyMsgRW_PackageChar = NULL;
@@ -225,7 +223,12 @@ bool Protection::ReadP2PPacket(uintptr_t thisptr, void* pub_dest, unsigned int c
 
 	bool result = ((bool(__fastcall*)(uintptr_t, void*, unsigned int, unsigned int*, uint64_t*, int))GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_READP2PPACKET))(thisptr, pub_dest, cub_dest, cub_msg_size, steam_id_remote, n_channel);
 
-    if (result && cub_msg_size && *cub_msg_size > 5) {
+    if (!result || !cub_msg_size || *cub_msg_size > cub_dest || (*cub_msg_size && !pub_dest))
+    {
+        return false;
+    }
+
+    if (*cub_msg_size > 5) {
 
         char* data = reinterpret_cast<char*>(pub_dest);
 
@@ -233,7 +236,7 @@ bool Protection::ReadP2PPacket(uintptr_t thisptr, void* pub_dest, unsigned int c
 
         if (game_im == 104) // info request
         {
-            if (Protection::IsFriendsOnly && !Protection::IsFriendByXUIDUncached(*steam_id_remote)) {
+            if (Protection::IsFriendsOnly && (!steam_id_remote || !Protection::IsFriendByXUIDUncached(*steam_id_remote))) {
                 return false;
             }
         }
@@ -784,7 +787,6 @@ void Protection::install()
     LobbyMsgRW_PackageGlob = (tLobbyMsgRW_PackageGlob)PTR_LobbyMsgRW_PackageGlob;
     MsgMutableClientInfo_Package = (tMsgMutableClientInfo_Package)PTR_MsgMutableClientInfo_Package;
     ProbeLobbyInfo = (tProbeLobbyInfo)PTR_ProbeLobbyInfo;
-    dwInstantHandleLobbyMessage = (tdwInstantHandleLobbyMessage)PTR_dwInstantHandleLobbyMessage;
     NET_OutOfBandPrint = (tNET_OutOfBandPrint)PTR_NET_OutOfBandPrint;
     dwCommonAddrToNetadr = (tdwCommonAddrToNetadr)PTR_dwCommonAddrToNetadr;
     dwRegisterSecIDAndKey = (tdwRegisterSecIDAndKey)PTR_dwRegisterSecIDAndKey;
@@ -800,7 +802,6 @@ void Protection::install()
     Com_LocalClient_GetNetworkID = (tCom_LocalClient_GetNetworkID)PTR_Com_LocalClient_GetNetworkID;
     NET_OutOfBandData = (tNET_OutOfBandData)PTR_NET_OutOfBandData;
     LobbyMsgTransport_SendToAdr = (tLobbyMsgTransport_SendToAdr)PTR_LobbyMsgTransport_SendToAdr;
-    MSG_ReadData = (tMSG_ReadData)PTR_MSG_ReadData;
     LobbyMsgRW_PrepReadData = (tLobbyMsgRW_PrepReadData)PTR_LobbyMsgRW_PrepReadData;
     MSG_InfoResponse = (tMSG_InfoResponse)PTR_MSG_InfoResponse;
     LobbyMsgRW_PackageChar = (tLobbyMsgRW_PackageChar)PTR_LobbyMsgRW_PackageChar;
@@ -1638,74 +1639,34 @@ int Protection::MSG_HostHeartbeat_Inspect(char* __this, char* lobbyMsg)
     return 0;
 }
 
-bool Protection::CheckPendingInfoRequests(__int64 XUID, msg_t* _msg)
+bool Protection::ShouldDropLobbyInstantMessage(__int64 senderXuid, char* data, unsigned int size)
 {
-    msg_t cpyMsg;
-    memcpy(&cpyMsg, _msg, sizeof(msg_t));
-
-    unsigned int size = cpyMsg.cursize - cpyMsg.readcount;
-    if (size < 2048u)
+    if (!LobbyMsgRW_PrepReadData || !I_stricmp || !data || !size || size >= 2048u)
     {
-        char data[2048]{};
-        MSG_ReadData(&cpyMsg, data, size);
-
-        if (!cpyMsg.overflowed)
-        {
-            LobbyMsg lobby_msg{};
-            if (!LobbyMsgRW_PrepReadData(&lobby_msg, data, size))
-            {
-                //XLOG("DROP LM: FAILED TO READ DATA");
-                return false;
-            }
-
-            if (lobby_msg.msgType == MESSAGE_TYPE_INFO_RESPONSE)
-            {
-                Msg_InfoResponse response{};
-                __int32 result = MSG_InfoResponseSafe(&response, &lobby_msg);
-                if (result)
-                {
-                    //XLOG("DROP LM: REASON %d", result);
-                    return true;
-                }
-
-                dwInstantHandleLobbyMessage(XUID, 0, (char*)_msg);
-                return true;
-            }
-            else
-            {
-                if (!XUID || XUID == **(__int64**)s_playerData_ptr)
-                {
-                    //XLOG("KEEP LM: XUID LOCAL");
-                    return false;
-                }
-
-                INT64 expectedMask = 0x110000000000000;
-                INT64 andMask = 0xFFFF00000000000;
-
-                if (Protection::IsFriendsOnly)
-                {
-                    if ((andMask & XUID) != expectedMask)
-                    {
-                        //XLOG("KEEP LM: SERVER OR SPLITSCREEN");
-                        return false; // server or splitscreen
-                    }
-
-                    //if (((bool(__fastcall*)(int, __int64))PTR_LiveFriends_IsFriendByXUID)(0, XUID))
-                    if (IsFriendByXUIDUncached(XUID))
-                    {
-                        //XLOG("KEEP LM: FRIEND");
-                        return false; // they are a friend! lets respond
-                    }
-
-                    //XLOG("DROP LM: UNKNOWN");
-                    // not a friend, dont respond
-                    return true;
-                }
-            }
-        }
+        return true;
     }
 
-    return false;
+    LobbyMsg lobbyMsg{};
+    if (!LobbyMsgRW_PrepReadData(&lobbyMsg, data, static_cast<int>(size)) || lobbyMsg.msg.overflowed)
+    {
+        return true;
+    }
+
+    if (lobbyMsg.msgType == MESSAGE_TYPE_INFO_RESPONSE)
+    {
+        Msg_InfoResponse response{};
+        return MSG_InfoResponseSafe(&response, &lobbyMsg) != 0;
+    }
+
+    if (!IsFriendsOnly || (senderXuid && senderXuid == CachedXUID))
+    {
+        return false;
+    }
+
+    constexpr uint64_t steamPlayerMask = 0x0FFFF00000000000;
+    constexpr uint64_t steamPlayerType = 0x0110000000000000;
+    const bool isSteamPlayer = (senderXuid & steamPlayerMask) == steamPlayerType;
+    return !senderXuid || (isSteamPlayer && !IsFriendByXUIDUncached(senderXuid));
 }
 
 int Protection::MSG_InfoResponseSafe(Msg_InfoResponse* infoResponse, LobbyMsg* lm)

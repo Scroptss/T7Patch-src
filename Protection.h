@@ -25,7 +25,6 @@ typedef BOOL(__fastcall* tLobbyMsgRW_PackageChar)(void* lobbyMsg, const char* ke
 typedef BOOL(__fastcall* tLobbyJoin_Reserve)(__int32 controllerIndex, JoinPartyMember* members, int memberCount, __int64 clientJoinNonce, __int64 probedXuid, __int64* outKey);
 typedef BOOL(__fastcall* tMsgMutableClientInfo_Package)(void* outRequest, void* lobbyMsg);
 typedef BOOL(__fastcall* tProbeLobbyInfo)(int zero1, int zero2, __int64 XUID);
-typedef BOOL(__fastcall* tdwInstantHandleLobbyMessage)(__int64 senderID, int controllerIndex, char* message);
 typedef BOOL(__fastcall* tdwInstantSendMessage)(__int32 controllerIndex, __int64* recipientUIDs, unsigned __int32 numRecipients, char msgType, const char* message, unsigned __int32 msgSize);
 typedef BOOL(__fastcall* tNET_OutOfBandPrint)(netsrc_t netsrc, netadr_t adr, const char* message);
 typedef bool(__fastcall* tLobbySession_GetControllingLobbySession)(LobbyModule lMod);
@@ -43,7 +42,6 @@ typedef void(__fastcall* tMSG_WriteString)(msg_t* msg, const char* data);
 typedef void(__fastcall* tMSG_WriteShort)(msg_t* msg, __int16 data);
 typedef void(__fastcall* tMSG_WriteByte)(msg_t* msg, unsigned char data);
 typedef void(__fastcall* tMSG_WriteData)(msg_t* msg, char* data, __int32 count);
-typedef void(__fastcall* tMSG_ReadData)(msg_t* msg, char*, int);
 typedef bool(__fastcall* tLobbyMsgRW_PrepReadData)(LobbyMsg*, char*, int);
 typedef bool(__fastcall* tMSG_InfoResponse)(void*, LobbyMsg*);
 typedef __int32(__fastcall* tCom_ControllerIndex_GetLocalClientNum)(__int32 controllerIndex);
@@ -81,7 +79,7 @@ public:
 	static int MSG_LobbyState_Package_Inspect(char* __this, char* lobbyMsg);
 	static int MSG_LobbyStateGame_Package_Inspect(char* __this, char* lobbyMsg);
 	static int MSG_HostHeartbeat_Inspect(char* __this, char* lobbyMsg);
-	static bool CheckPendingInfoRequests(__int64 XUID, msg_t* _msg);
+	static bool ShouldDropLobbyInstantMessage(__int64 senderXuid, char* data, unsigned int size);
 	static bool ReadP2PPacket(uintptr_t thisptr, void* pub_dest, unsigned int cub_dest, unsigned int* cub_msg_size, unsigned __int64* steam_id_remote, int n_channel);
 	static bool GetOwnsContent(INT64 a, INT32 b);
 	static bool GetOwnsContent2(INT64 a, INT32 b);
@@ -110,7 +108,6 @@ public:
 	static tLobbyMsgRW_PackageGlob LobbyMsgRW_PackageGlob;
 	static tMsgMutableClientInfo_Package MsgMutableClientInfo_Package;
 	static tProbeLobbyInfo ProbeLobbyInfo;
-	static tdwInstantHandleLobbyMessage dwInstantHandleLobbyMessage;
 	static tNET_OutOfBandPrint NET_OutOfBandPrint;
 	static tdwCommonAddrToNetadr dwCommonAddrToNetadr;
 	static tdwRegisterSecIDAndKey dwRegisterSecIDAndKey;
@@ -126,7 +123,6 @@ public:
 	static tCom_LocalClient_GetNetworkID Com_LocalClient_GetNetworkID;
 	static tNET_OutOfBandData NET_OutOfBandData;
 	static tLobbyMsgTransport_SendToAdr LobbyMsgTransport_SendToAdr;
-	static tMSG_ReadData MSG_ReadData;
 	static tLobbyMsgRW_PrepReadData LobbyMsgRW_PrepReadData;
 	static tMSG_InfoResponse MSG_InfoResponse;
 	static tLobbyMsgRW_PackageChar LobbyMsgRW_PackageChar;

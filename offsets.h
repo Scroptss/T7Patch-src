@@ -51,7 +51,6 @@ extern tLiveSteam_FilterPersonaName oLiveSteam_FilterPersonaName;
 #define PTR_LobbyMsgRW_PackageArrayStart REBASE(0x1EEA260)
 #define PTR_LobbyMsgRW_PackageElement REBASE(0x1EEA320)
 #define PTR_LobbyMsgRW_PackageGlob REBASE(0x1EEA3B0)
-#define PTR_dwInstantHandleLobbyMessage REBASE(0x143A7A0)
 #define PTR_ProbeLobbyInfo REBASE(0x1EDA510)
 #define PTR_NET_OutOfBandPrint REBASE(0x211B310)
 #define PTR_dwCommonAddrToNetadr REBASE(0x143C380)
@@ -73,7 +72,7 @@ extern tLiveSteam_FilterPersonaName oLiveSteam_FilterPersonaName;
 #define PTR_NET_OutOfBandData REBASE(0x211B200)
 #define PTR_LobbyMsgTransport_SendToAdr REBASE(0x1EEC740)
 #define PTR_MSG_ReadData REBASE(0x20FD0B0)
-#define PTR_LobbyMsgRW_PrepReadData REBASE(0x1EEA150)
+#define PTR_LobbyMsgRW_PrepReadData REBASE(0x1EEA4F0)
 #define PTR_MSG_InfoResponse REBASE(0x1ED5B40)
 #define PTR_LobbyMsgRW_PackageChar REBASE(0x1EEA300)
 #define PTR_LobbyMsgRW_PackageFloat REBASE(0x1EEA390)
@@ -122,7 +121,7 @@ const static auto LiveSteam_InitServer = reinterpret_cast<void(__fastcall*)()>OF
 const static auto COD_GetBuildTitle = reinterpret_cast<void* (__fastcall*)()>OFFSET(0x20E31C0);
 const static auto Live_SystemInfo = reinterpret_cast<bool(__fastcall*)(int controllerIndex, int infoType, char* outputString, const int outputLen)>OFFSET(0x1E016C0);
 const static auto Dvar_SetFromStringByName = reinterpret_cast<std::uintptr_t(__fastcall*)(const char* dvarname, const char* value, bool createifmissing)>OFFSET(0x226B0A0);
-const static auto dwInstantDispatchMessage = reinterpret_cast<__int64(__fastcall*)(__int64 SenderId, unsigned int controllerIndex, __int64 msg, unsigned int messageSize)>OFFSET(0x143A620);
+const static auto dwInstantDispatchMessage = reinterpret_cast<bool(__fastcall*)(__int64 senderId, unsigned int controllerIndex, const char* message, unsigned int messageSize)>OFFSET(0x143A620);
 const static auto LivePresence_Serialize = reinterpret_cast<__int64(__fastcall*)(__int64 a1, __int64 a2)>OFFSET(0x1E85450);
 const static auto MSG_BeginReading = reinterpret_cast<void(*)(msg_t*)>OFFSET(0x20FC900);
 const static auto MSG_InfoResponse = reinterpret_cast<bool(*)(void*, LobbyMsg*)>OFFSET(0x1ED5B40);
@@ -130,7 +129,7 @@ const static auto MSG_InitReadOnly = reinterpret_cast<void(*)(msg_t*, const char
 const static auto MSG_ReadByte = reinterpret_cast<std::uint8_t(*)(msg_t*)>OFFSET(0x20FD050);
 const static auto MSG_ReadData = reinterpret_cast<void(*)(msg_t*, void*, int)>OFFSET(0x20FD0B0);
 const static auto Live_IsUserSignedInToDemonware = reinterpret_cast<bool(*)(const ControllerIndex_t)>REBASE(0x1E013D0);
-const static auto LobbyMsg_HandleIM = reinterpret_cast<std::uintptr_t(__fastcall*)(unsigned int targetController, __int64 senderXuid, void* buff, int len)>OFFSET(0x1EEA130);
+const static auto LobbyMsg_HandleIM = reinterpret_cast<bool(__fastcall*)(unsigned int targetController, __int64 senderXuid, void* buff, int len)>OFFSET(0x1EEA130);
 const static auto LobbyMsgRW_PackageInt = reinterpret_cast<bool(__fastcall*)(LobbyMsg * lobbyMsg, const char* key, __int32* val)>PTR_LobbyMsgRW_PackageInt;
 const static auto LobbyMsgRW_PackageUInt = reinterpret_cast<bool(__fastcall*)(LobbyMsg * lobbyMsg, const char* key, unsigned __int32* val)>PTR_LobbyMsgRW_PackageUInt;
 const static auto LobbyMsgRW_PackageUChar = reinterpret_cast<bool(__fastcall*)(LobbyMsg * lobbyMsg, const char* key, unsigned char* val)>PTR_LobbyMsgRW_PackageUChar;
