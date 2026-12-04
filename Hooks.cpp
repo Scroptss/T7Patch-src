@@ -695,6 +695,7 @@ namespace hooks {
 			return false; // Block all instant messages from this source
 		}
 
+		uintptr_t localInstantDispatchReturnAddress = 0;
 		bool hkdwInstantDispatchMessage(__int64 senderXuid, unsigned int controllerIndex, const char* message, unsigned int messageSize)
 		{
 			constexpr unsigned int headerSize = 2;
@@ -743,6 +744,11 @@ namespace hooks {
 				{
 					return false;
 				}
+			}
+
+			if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == localInstantDispatchReturnAddress)
+			{
+				return dwInstantDispatchMessage(senderXuid, controllerIndex, message, messageSize);
 			}
 
 			if (Protection::ShouldDropLobbyInstantMessage(senderXuid, data, size))
@@ -1281,7 +1287,12 @@ namespace hooks {
 		MH_CreateHook((LPVOID)REBASE(0x1EF8A60), functions::hkExecLuaCMD, (LPVOID*)&ExecLuaCMD);
 		MH_CreateHook((LPVOID)REBASE(0x1EBB200), functions::hkLive_UserGetName, (LPVOID*)&Live_UserGetName);
 		MH_CreateHook((LPVOID)&__report_gsfailure, functions::__report_gsfailure_hook, (LPVOID*)&pOriginalGSFailure);
-		MH_CreateHook((LPVOID)REBASE(0x143A620), functions::hkdwInstantDispatchMessage, (LPVOID*)&dwInstantDispatchMessage);
+		const auto localDispatchCall = PTR_dwInstantSendMessage + 0x103;
+		if (MH_CreateHook((LPVOID)PTR_dwInstantDispatchMessage, functions::hkdwInstantDispatchMessage, (LPVOID*)&dwInstantDispatchMessage) == MH_OK &&
+			bo3::supported_build() && functions::MatchesIpPrivacyCall(localDispatchCall, PTR_dwInstantDispatchMessage))
+		{
+			functions::localInstantDispatchReturnAddress = localDispatchCall + 5;
+		}
 		MH_CreateHook((LPVOID)REBASE(0x134CD70), functions::hkCL_ConnectionlessCMD, (LPVOID*)&CL_ConnectionlessCMD);
 		MH_CreateHook((LPVOID)REBASE(0x1E85450), functions::hkLivePresence_Serialize, (LPVOID*)&LivePresence_Serialize);
 		MH_CreateHook((LPVOID)REBASE(0x1321130), functions::hkCL_GetConfigString, (LPVOID*)&CL_GetConfigString);
