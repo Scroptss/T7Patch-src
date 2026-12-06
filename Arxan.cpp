@@ -11,7 +11,6 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
-#include <string>
 #include <vector>
 
 namespace
@@ -187,16 +186,13 @@ namespace
     bool collect_pattern_patches(
         const std::array<std::uint8_t, PatternSize>& pattern,
         const std::array<std::uint8_t, PatchSize>& encryptedPatch,
-        std::size_t expectedCount,
-        std::string& message)
+        std::size_t expectedCount)
     {
         static_assert(PatchSize <= PatternSize);
         const auto replacement = decrypt_patch(encryptedPatch);
         const auto matches = find_pattern_in_executable_image(pattern);
         if (matches.size() != expectedCount)
         {
-            message = "Arxan checksum pattern count mismatch: expected " +
-                std::to_string(expectedCount) + ", found " + std::to_string(matches.size());
             return false;
         }
 
@@ -204,7 +200,6 @@ namespace
         {
             if (!memory_range(address, PatchSize, true))
             {
-                message = "An Arxan checksum pattern was outside executable memory";
                 return false;
             }
 
@@ -232,18 +227,16 @@ namespace
 
 namespace arxan_bypass
 {
-    bool install(std::string& message)
+    bool install()
     {
         std::lock_guard lock(g_mutex);
         if (g_active.load(std::memory_order_acquire))
         {
-            message = "Arxan integrity bypass is active";
             return true;
         }
 
         if (!bo3::supported_build())
         {
-            message = "This BO3 executable does not match a supported T7 Patch build";
             return false;
         }
 
@@ -254,18 +247,17 @@ namespace arxan_bypass
             g_external.store(true, std::memory_order_release);
             g_waitingForReadySignal.store(false, std::memory_order_release);
             g_active.store(true, std::memory_order_release);
-            message = "Existing Arxan integrity bypass detected";
             return true;
         }
 
         g_patches.clear();
         g_patches.reserve(kCrc1ExpectedCount + kCrc2ExpectedCount + kCrc3ExpectedCount);
         if (!collect_pattern_patches(kChecksumPattern1, kEncryptedPatch1,
-                kCrc1ExpectedCount, message) ||
+                kCrc1ExpectedCount) ||
             !collect_pattern_patches(kChecksumPattern2, kEncryptedPatch2,
-                kCrc2ExpectedCount, message) ||
+                kCrc2ExpectedCount) ||
             !collect_pattern_patches(kChecksumPattern3, kEncryptedPatch3,
-                kCrc3ExpectedCount, message))
+                kCrc3ExpectedCount))
         {
             g_patches.clear();
             return false;
@@ -279,14 +271,12 @@ namespace arxan_bypass
 
             write_bytes(patch.address, patch.original.data(), patch.size);
             rollback_applied(applied);
-            message = "Could not apply the complete Arxan integrity bypass";
             return false;
         }
 
         g_external.store(false, std::memory_order_release);
         g_waitingForReadySignal.store(true, std::memory_order_release);
         g_active.store(true, std::memory_order_release);
-        message = "Arxan integrity code-patch bypass is active";
         return true;
     }
 

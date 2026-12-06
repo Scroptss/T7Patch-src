@@ -219,6 +219,40 @@ IHOOK_HEADER(IsProcessorFeaturePresent, BOOL, (DWORD processorFeature))
     return IHOOK_ORIGINAL(IsProcessorFeaturePresent, (processorFeature));
 }
 
+namespace
+{
+    bool IsSteamP2PPeerAllowed(uint64_t steamId)
+    {
+        return !Protection::IsFriendsOnly ||
+            (steamId && (steamId == static_cast<uint64_t>(Protection::CachedXUID) || Protection::IsFriendByXUIDUncached(steamId)));
+    }
+
+    bool __fastcall SendP2PPacket(uintptr_t networking, uint64_t steamId, const void* data,
+        unsigned int dataSize, int sendType, int channel)
+    {
+        if (!IsSteamP2PPeerAllowed(steamId))
+        {
+            return false;
+        }
+
+        const auto original = reinterpret_cast<decltype(&SendP2PPacket)>(
+            Protection::GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_SENDP2PPACKET));
+        return original(networking, steamId, data, dataSize, sendType, channel);
+    }
+
+    bool __fastcall AcceptP2PSessionWithUser(uintptr_t networking, uint64_t steamId)
+    {
+        if (!IsSteamP2PPeerAllowed(steamId))
+        {
+            return false;
+        }
+
+        const auto original = reinterpret_cast<decltype(&AcceptP2PSessionWithUser)>(
+            Protection::GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_ACCEPTP2PSESSION));
+        return original(networking, steamId);
+    }
+}
+
 bool Protection::ReadP2PPacket(uintptr_t thisptr, void* pub_dest, unsigned int cub_dest, unsigned int* cub_msg_size, unsigned __int64* steam_id_remote, int n_channel) {
 
 	bool result = ((bool(__fastcall*)(uintptr_t, void*, unsigned int, unsigned int*, uint64_t*, int))GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_READP2PPACKET))(thisptr, pub_dest, cub_dest, cub_msg_size, steam_id_remote, n_channel);
@@ -492,7 +526,6 @@ __int32 Protection::CL_SwitchState_Idle_Update(INT64 sw)
 
 void Protection::SetNetworkPassword(__int64 pass)
 {
-    //XLOG("PASSWORD: %p", pass);
     Protection::PrivatePassword[0] = Protection::PrivatePassword[1];
     Protection::PrivatePassword[1] = pass;
     Protection::PrivatePassword[2] = GetTickCount64();
@@ -967,6 +1000,8 @@ void Protection::install()
 
     SwapSteamAPIPointer(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_GETLOBBYCHATENTRY, GetLobbyChatEntry);
     SwapSteamAPIPointer(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_CREATELOBBY, CreateLobby);
+    SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_SENDP2PPACKET, SendP2PPacket);
+    SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_ACCEPTP2PSESSION, AcceptP2PSessionWithUser);
     SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_READP2PPACKET, ReadP2PPacket);
 
     *(__int64*)PTR_UpdatePreloadIdleFN = (INT64)CL_SwitchState_Idle_Update;
@@ -1113,6 +1148,8 @@ void Protection::uninstall()
 
     SwapSteamAPIPointer(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_GETLOBBYCHATENTRY, (void*)GetOriginalSteamPtr(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_GETLOBBYCHATENTRY));
     SwapSteamAPIPointer(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_CREATELOBBY, (void*)GetOriginalSteamPtr(STEAMAPI_MATCHMAKING, STEAMAPI_MATCHMAKING_CREATELOBBY));
+    SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_SENDP2PPACKET, (void*)GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_SENDP2PPACKET));
+    SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_ACCEPTP2PSESSION, (void*)GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_ACCEPTP2PSESSION));
     SwapSteamAPIPointer(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_READP2PPACKET, (void*)GetOriginalSteamPtr(STEAMAPI_NETWORKING, STEAMAPI_NETWORKING_READP2PPACKET));
 
     *(__int64*)PTR_UpdatePreloadIdleFN = REBASE(0x131E350);
@@ -1132,8 +1169,6 @@ void Protection::InspectLM(PEXCEPTION_RECORD ExceptionRecord, PCONTEXT ContextRe
 
     {
         __int64 ctxSuperRsp = ContextRecord->Rsp + 0x30; // calc old Rsp
-        __int64 ctxSuperRbx = *(__int64*)(ContextRecord->Rsp + 0x20); // grab old rbx off the stack
-        __int32 msgType = *(__int32*)(ctxSuperRsp + 0xB0); // grab the message type [0=host,1=client,3=peer]
         __int64 lobbyMsg = (ctxSuperRsp + 0x88 - 0x58); // lobby message is on the stack (its a LEA)
         __int32* lobbyMsgTypePtr = (__int32*)(lobbyMsg + 0x38);
         __int32 lobbyMsgType = *lobbyMsgTypePtr;
@@ -1141,10 +1176,6 @@ void Protection::InspectLM(PEXCEPTION_RECORD ExceptionRecord, PCONTEXT ContextRe
         if (Protection::handle_packet_callbacks.find(lobbyMsgType) != Protection::handle_packet_callbacks.end())
         {
             Protection::handle_packet_callbacks[lobbyMsgType](lobbyMsgTypePtr, lobbyMsg);
-            if (*lobbyMsgTypePtr == 0xFF)
-            {
-                //XLOG("^6DROPPED LOBBYMESSAGE %d", lobbyMsgType);
-            }
         }
     }
 
@@ -1599,7 +1630,6 @@ int Protection::MSG_LobbyStateGame_Package_Inspect(char* __this, char* lobbyMsg)
     }
 
 PackageOK:
-
     return 0;
 }
 
@@ -1810,9 +1840,6 @@ namespace Iat_hook_
         PIMAGE_DOS_HEADER img_dos_headers = (PIMAGE_DOS_HEADER)module;
         PIMAGE_NT_HEADERS img_nt_headers = (PIMAGE_NT_HEADERS)((BYTE*)img_dos_headers + img_dos_headers->e_lfanew);
         PIMAGE_IMPORT_DESCRIPTOR img_import_desc = (PIMAGE_IMPORT_DESCRIPTOR)((BYTE*)img_dos_headers + img_nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
-        if (img_dos_headers->e_magic != IMAGE_DOS_SIGNATURE)
-            printf("\n");
-
         for (IMAGE_IMPORT_DESCRIPTOR* iid = img_import_desc; iid->Name != 0; iid++) {
             for (int func_idx = 0; *(func_idx + (void**)(iid->FirstThunk + (size_t)module)) != nullptr; func_idx++) {
                 char* mod_func_name = (char*)(*(func_idx + (size_t*)(iid->OriginalFirstThunk + (size_t)module)) + (size_t)module + 2);

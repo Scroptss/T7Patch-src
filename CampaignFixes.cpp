@@ -170,7 +170,6 @@ namespace campaign_fixes
                     DWORD ignored = 0;
                     VirtualProtect(patchAddress, damagePatch->conditionSize,
                         oldProtection, &ignored);
-                    OutputDebugStringA("T7 Patch: fixed Demon Within Realistic damage transition.\n");
                 }
                 break;
             }

@@ -1,4 +1,5 @@
 #include "framework.h"
+#include <mutex>
 
 typedef LONG(NTAPI* NtSuspendProcess)(IN HANDLE ProcessHandle);
 void SuspendProcess()
@@ -17,18 +18,6 @@ ZwContinue_t ZwContinue = reinterpret_cast<ZwContinue_t>(GetProcAddress(GetModul
 
 char* UILocalizeDefaultText = NULL;
 
-struct debug_msg_info
-{
-    __int64 timeEmitted;
-    __int32 numEmitted;
-};
-
-std::unordered_map<INT64, CONTEXT> SavedExceptions;
-std::unordered_map<DWORD, bool> EncounteredIPs;
-std::unordered_map<DWORD, debug_msg_info> PrevErrors;
-#define DMSG_COOLDOWN_TICKS 5000
-DWORD lck_dumping = NULL;
-char error_msg_buff[1024];
 const char clientfield_doesnt_exist[] = "Clientfield does not exist";
 bool is_unhooking = false;
 
@@ -232,145 +221,21 @@ void ExceptHook(PEXCEPTION_RECORD ExceptionRecord, PCONTEXT ContextRecord)
             isFatal = true;
         }
 
-        INT64* ip = 0;
-        const char* name = 0;
-        INT64* fs = (INT64*)SCRVM_FS;
-        //report_script_error(ContextRecord->Rcx, error_msg, ip, name);
-
-        if (isFatal) // fatal crash, dump vm
+        if (isFatal)
         {
-
-#ifdef USE_NLOG
-            ALOG("Script Fatal Exception at : %p\n", fs[(int)ContextRecord->Rcx * 4]);
-            ALOG("Error Message: %s", error_msg);
-#endif
-            FILE* f;
-            f = fopen(CRASH_LOG_NAME, "a+"); // a+ (create + append)
-            if (!f)
-            {
-                // we cant log??? fuck.
-                ExitProcess(-444);
-            }
-
-            fprintf(f, "Script Exception Type: %s", (ContextRecord->Rcx ? "Client" : "Server"));
-            fprintf(f, "Script Fatal Exception at : %p\n", fs[(int)ContextRecord->Rcx * 4]);
-            fprintf(f, "\t at: %s+%x", name, fs[(int)ContextRecord->Rcx * 4] - (INT64)ip);
-            fprintf(f, "Error Message: %s\n", error_msg);
-
-            std::fflush(f);
-            std::fclose(f);
-
-            MessageBoxA(NULL, "Unfortunately, a fatal script error has occured in Black Ops III. The error has been recorded in steamapps/common/Black Ops III/crashes.log.", "Fatal Script Error", MB_OK);
+            MessageBoxA(NULL, "A fatal script error occurred in Black Ops III.", "Fatal Script Error", MB_OK);
             exit(0);
         }
 
-    exitLbl:
         ZwContinue(ContextRecord, false);
         return;
     }
 
-    INT64 faultingModule = 0;
-    char module_name[MAX_PATH];
-
-    bool b_fatal = false;
-    if ((ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) || (ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE)/* || (strstr(module_name, "blackops3.exe") && STATUS_ILLEGAL_INSTRUCTION == ExceptionRecord->ExceptionCode)*/)
+    if (ExceptionRecord->ExceptionCode != STATUS_ILLEGAL_INSTRUCTION &&
+        (ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ||
+            (ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE)))
     {
-        if (lck_dumping)
-        {
-            INT64 addy = (INT64)ExceptionRecord->ExceptionAddress;
-            SavedExceptions[addy] = *ContextRecord;
-        }
-        else
-        {
-            lck_dumping = GetCurrentThreadId();
-
-            FILE* f;
-            f = fopen(CRASH_LOG_NAME, "a+"); // a+ (create + append)
-            if (!f)
-            {
-#ifdef USE_NLOG
-                ALOG("File not opened");
-#endif
-                // we cant log??? fuck.
-                ExitProcess(-444);
-            }
-
-            //ALOG("Crash log %p\n\n", time(NULL));
-            fprintf(f, "Crash log %p\n\n", time(NULL));
-            INT64 addy = (INT64)ExceptionRecord->ExceptionAddress;
-            SavedExceptions[addy] = *ContextRecord;
-            while (SavedExceptions.size())
-            {
-                auto kvp = *SavedExceptions.begin();
-                RtlPcToFileHeader((PVOID)kvp.first, (PVOID*)&faultingModule);
-                if (faultingModule)
-                {
-                    GetModuleFileNameA((HMODULE)faultingModule, module_name, MAX_PATH);
-                }
-                else
-                {
-                    strcpy_s(module_name, "<Unknown Module>");
-                }
-
-                //ALOG("Game: %p\n", (void*)REBASE(0x0));
-                fprintf(f, "Game: %p\n", (void*)REBASE(0x0));
-
-                //ALOG("Module: %s\n", module_name);
-                fprintf(f, "Module: %s\n", module_name);
-
-                //ALOG("[%p]Exception at (%p) (RIP:%p) (Rsp:%p) (RBP: %p)\n", faultingModule, kvp.first - faultingModule, kvp.second.Rip, kvp.second.Rsp, kvp.second.Rbp);
-                fprintf(f, "[%p]Exception at (%p) (RIP:%p) (Rsp: %p)\n", faultingModule, kvp.first - faultingModule, kvp.second.Rip, kvp.second.Rsp, kvp.second.Rbp);
-
-                //ALOG("[%p]Rcx: (%p) Rdx: (%p) R8: (%p) R9: (%p)\n", kvp.first, kvp.second.Rcx, kvp.second.Rdx, kvp.second.R8, kvp.second.R9);
-                fprintf(f, "[%p]Rcx: (%p) Rdx: (%p) R8: (%p) R9: (%p)\n", kvp.first, kvp.second.Rcx, kvp.second.Rdx, kvp.second.R8, kvp.second.R9);
-
-                //ALOG("[%p]Rax: (%p) Rbx: (%p) Rsi: (%p) Rdi: (%p)\n", kvp.first, kvp.second.Rax, kvp.second.Rbx, kvp.second.Rsi, kvp.second.Rdi);
-                fprintf(f, "[%p]Rax: (%p) Rbx: (%p) Rsi: (%p) Rdi: (%p)\n", kvp.first, kvp.second.Rax, kvp.second.Rbx, kvp.second.Rsi, kvp.second.Rdi);
-
-                //ALOG("[%p]R10: (%p) R11: (%p) R12: (%p) R13: (%p)\n", kvp.first, kvp.second.R10, kvp.second.R11, kvp.second.R12, kvp.second.R13);
-                fprintf(f, "[%p]R10: (%p) R11: (%p) R12: (%p) R13: (%p)\n", kvp.first, kvp.second.R10, kvp.second.R11, kvp.second.R12, kvp.second.R13);
-
-                //ALOG("[%p]Rbp: (%p) R14: (%p) R15: (%p) Dr7: (%p)\n", kvp.first, kvp.second.Rbp, kvp.second.R14, kvp.second.R15, kvp.second.Dr7);
-                fprintf(f, "[%p]Rbp: (%p) R14: (%p) R15: (%p) Dr7: (%p)\n", kvp.first, kvp.second.Rbp, kvp.second.R14, kvp.second.R15, kvp.second.Dr7);
-
-                //ALOG("[%p]Dr0: (%p) Dr1: (%p) Dr2: (%p) Dr3: (%p)\n", kvp.first, kvp.second.Dr0, kvp.second.Dr1, kvp.second.Dr2, kvp.second.Dr3);
-                fprintf(f, "[%p]Dr0: (%p) Dr1: (%p) Dr2: (%p) Dr3: (%p)\n", kvp.first, kvp.second.Dr0, kvp.second.Dr1, kvp.second.Dr2, kvp.second.Dr3);
-
-                for (int i = 0; i < ((STATUS_ILLEGAL_INSTRUCTION == ExceptionRecord->ExceptionCode) ? 0x1200 : 0x400); i += 0x10)
-                {
-                    //ALOG("[%p] %p %p\n", kvp.second.Rsp + i, *(int64_t*)(kvp.second.Rsp + i), *(int64_t*)(kvp.second.Rsp + i + 8));
-                    fprintf(f, "[%p] %p %p\n\n\n", kvp.second.Rsp + i, *(int64_t*)(kvp.second.Rsp + i), *(int64_t*)(kvp.second.Rsp + i + 8));
-                }
-                SavedExceptions.erase(kvp.first);
-            }
-
-            // dump script context
-            //dump_script_context(f);
-
-            std::fflush(f);
-            std::fclose(f);
-            lck_dumping = NULL;
-        }
-
-        if (STATUS_ILLEGAL_INSTRUCTION != ExceptionRecord->ExceptionCode)
-        {
-            b_fatal = true;
-        }
-    }
-
-    if (b_fatal)
-    {
-        if (lck_dumping && lck_dumping != GetCurrentThreadId())
-        {
-            HANDLE hThread = OpenThread(THREAD_ALL_ACCESS, FALSE, GetCurrentThreadId());
-            ContextRecord->Rip = (INT64)SuspendThread;
-            ContextRecord->Rcx = (INT64)hThread;
-            ZwContinue(ContextRecord, false);
-        }
-        else
-        {
-            SuspendProcess();
-        }
+        SuspendProcess();
     }
 }
 
@@ -478,16 +343,18 @@ void UninstallHook()
 
 void RunPatching()
 {
+    static std::mutex installMutex;
+    static bool installed = false;
+    const std::lock_guard<std::mutex> lock(installMutex);
+    if (installed)
+    {
+        return;
+    }
+
 	// Set the process priority to above normal to help with performance
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
-    std::string arxanMessage;
-    if (!arxan_bypass::install(arxanMessage))
-    {
-        arxanMessage = "T7 Patch: " + arxanMessage + "\n";
-        OutputDebugStringA(arxanMessage.c_str());
-        return;
-    }
+    if (!arxan_bypass::install()) return;
 
 	// Initialize MinHook
     MH_Initialize();
@@ -509,6 +376,7 @@ void RunPatching()
 
 	// Install the protection hooks
     Protection::install();
+    installed = true;
 }
 
 EXPORT void EnableInjectorlessInstall() // must be called BEFORE loading the patch via zbr_run_gamemode_lui

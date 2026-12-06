@@ -24,7 +24,6 @@ extern tLiveSteam_FilterPersonaName oLiveSteam_FilterPersonaName;
 
 #define SCRVM_Error REBASE(0x12EA4E0)
 #define OFF_SCRVM_RuntimeError REBASE(0x12EA450)
-#define SCRVM_FS REBASE(0x513DD30)
 #define LuaCrash1 REBASE(0x1C9F121)
 #define LuaCrash1Rip REBASE(0x1C9F2CE)
 #define LuaCrash2 REBASE(0x221CEC3)
@@ -112,8 +111,8 @@ const static auto SEH_ReplaceDirectiveInStringWithBinding = reinterpret_cast<con
 const static auto qmemcpy = reinterpret_cast<__int64(__fastcall*)(char* dest, char* source, __int32 size)>OFFSET(0x2BC4EB0);
 const static auto UI_DoModelStringReplacement = reinterpret_cast<bool(__fastcall*)(__int32 controllerIndex, char* element, const char* source, char* dest, unsigned int destSize)>OFFSET(0x1F27400);
 const static auto LobbyTypes_GetMsgTypeName = reinterpret_cast<const char* (__fastcall*)(__int32 index)>OFFSET(0x1EDFA60);
-const static auto LobbyMsgRW_PrepWriteMsg = reinterpret_cast<bool(__fastcall*)(__int64 lobbyMsg, __int64 data, int length, int msgType)>OFFSET(0x1EEA560);
-const static auto LobbyMsgRW_PrepReadMsg = reinterpret_cast<bool(__fastcall*)(__int64 lm)>OFFSET(0x1EEB8D0);
+static auto LobbyMsgRW_PrepWriteMsg = reinterpret_cast<bool(__fastcall*)(__int64 lobbyMsg, __int64 data, int length, int msgType)>OFFSET(0x1EEA560);
+static auto LobbyMsgRW_PrepReadMsg = reinterpret_cast<bool(__fastcall*)(__int64 lm)>OFFSET(0x1EEB8D0);
 const static auto Sys_VerifyPacketChecksum = reinterpret_cast<__int64(__fastcall*)(const char* payload, __int32 payloadLen)>OFFSET(0x211F5A0);
 const static auto Sys_ChecksumCopy = reinterpret_cast<unsigned __int16(__fastcall*)(const char* desta, const char* srca, __int32 length)>OFFSET(0x211F500);
 const static auto Com_SessionMode_GetModeName = reinterpret_cast<const char* (__fastcall*)()>OFFSET(0x20EAD00);

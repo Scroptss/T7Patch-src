@@ -710,10 +710,7 @@ namespace lua_symbols
             if (resolvedFrames != 0 && !rewritten.empty() && rewritten !=
                 std::string_view(stack, stackLength))
             {
-                if (ReplaceTopErrorObject(luaState, rewritten))
-                {
-                    OutputDebugStringA("T7 Patch: resolved Lua stack symbols.\n");
-                }
+                ReplaceTopErrorObject(luaState, rewritten);
             }
         }
 
@@ -726,7 +723,6 @@ namespace lua_symbols
             }
             catch (...)
             {
-                OutputDebugStringA("T7 Patch: Lua symbol resolution failed; using the original stack trace.\n");
             }
             OriginalLuaStateManagerError(error, luaState);
         }

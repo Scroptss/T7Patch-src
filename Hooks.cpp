@@ -13,7 +13,6 @@ namespace hooks {
 		constexpr uintptr_t senderRva = 0x1ED8680;
 		constexpr uintptr_t senderCallRva = 0x1ED8C6C;
 		constexpr uintptr_t serializeRva = 0x2887EF0;
-		constexpr uintptr_t serializeCallRva = 0x28F1517;
 		constexpr uintptr_t lobbyStateSerializeCallRva = 0x1EE9F67;
 		constexpr uintptr_t inviteSerializeCallRva = 0x1E72572;
 		constexpr uintptr_t localXuidRva = 0x1EBAD60;
@@ -55,10 +54,16 @@ namespace hooks {
 			if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == REBASE(senderCallRva) + 5 &&
 				message && !isLocal(xuid))
 			{
+				const bool maskPublicAddress = !Protection::IsFriendByXUIDUncached(xuid);
+				if (Protection::IsFriendsOnly && !maskPublicAddress)
+				{
+					return LobbySendMemberInfo(controller, channel, module, address, xuid, message);
+				}
+
 				alignas(8) unsigned char copy[memberSize];
 				memcpy(copy, message, sizeof(copy));
 				RedactPrivateAddress(reinterpret_cast<char*>(copy) + memberAddressOffset);
-				if (!Protection::IsFriendByXUIDUncached(xuid))
+				if (maskPublicAddress)
 					memset(copy + memberAddressOffset + ipv4Offset, 1, 4);
 				return LobbySendMemberInfo(controller, channel, module, address, xuid, copy);
 			}
@@ -70,13 +75,18 @@ namespace hooks {
 			CommonAddrSerialize(common, buffer);
 			const auto returnAddress = reinterpret_cast<uintptr_t>(_ReturnAddress());
 			const bool invite = returnAddress == REBASE(inviteSerializeCallRva) + 5;
-			const bool handshake = returnAddress == REBASE(serializeCallRva) + 5;
 			if (common && buffer &&
 				*(reinterpret_cast<const unsigned char*>(common) + 0xB0) &&
-				(invite || handshake || returnAddress == REBASE(lobbyStateSerializeCallRva) + 5))
+				(invite || returnAddress == REBASE(lobbyStateSerializeCallRva) + 5))
 			{
+				const bool inviteToFriend = invite && Protection::IsFriendByXUIDUncached(inviteRecipientXuid);
+				if (Protection::IsFriendsOnly && inviteToFriend)
+				{
+					return;
+				}
 				RedactPrivateAddress(buffer);
-				if (handshake || (invite && !Protection::IsFriendByXUIDUncached(inviteRecipientXuid)))
+				const bool maskPublicAddress = invite && !inviteToFriend;
+				if (maskPublicAddress)
 					memset(buffer + ipv4Offset, 1, 4);
 			}
 		}
@@ -99,6 +109,10 @@ namespace hooks {
 			}
 
 			const bool sharePublicAddress = count == 1 && Protection::IsFriendByXUIDUncached(recipients[0]);
+			if (Protection::IsFriendsOnly && sharePublicAddress)
+			{
+				return LobbySendInfoResponse(controller, recipients, count, message);
+			}
 			alignas(8) unsigned char copy[infoMessageSize];
 			memcpy(copy, message, sizeof(copy));
 			for (size_t i = 0; i < 2; ++i)
@@ -140,8 +154,7 @@ namespace hooks {
 				!MatchesIpPrivacyCall(REBASE(senderCallRva), REBASE(senderRva)) ||
 				!MatchesIpPrivacyCall(REBASE(lobbyStateSerializeCallRva), REBASE(serializeRva)) ||
 				!MatchesIpPrivacyCall(REBASE(inviteSerializeCallRva), REBASE(serializeRva)) ||
-				!MatchesIpPrivacyCall(REBASE(infoSendCallRva), REBASE(infoSendRva)) ||
-				!MatchesIpPrivacyCall(REBASE(serializeCallRva), REBASE(serializeRva)))
+				!MatchesIpPrivacyCall(REBASE(infoSendCallRva), REBASE(infoSendRva)))
 			{
 				return;
 			}
@@ -653,7 +666,6 @@ namespace hooks {
 						}
 					}
 				}
-				//ALOG("^6Dropping packet checksum %d != %d\n\n\n\n", checksum, *(__int16*)(newLen + payload));
 			}
 			return -1;
 		}
@@ -698,6 +710,11 @@ namespace hooks {
 		uintptr_t localInstantDispatchReturnAddress = 0;
 		bool hkdwInstantDispatchMessage(__int64 senderXuid, unsigned int controllerIndex, const char* message, unsigned int messageSize)
 		{
+			if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == localInstantDispatchReturnAddress)
+			{
+				return dwInstantDispatchMessage(senderXuid, controllerIndex, message, messageSize);
+			}
+
 			constexpr unsigned int headerSize = 2;
 			char data[2048]{};
 			if (!message || controllerIndex > CONTROLLER_INDEX_2 ||
@@ -746,14 +763,13 @@ namespace hooks {
 				}
 			}
 
-			if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == localInstantDispatchReturnAddress)
-			{
-				return dwInstantDispatchMessage(senderXuid, controllerIndex, message, messageSize);
-			}
-
 			if (Protection::ShouldDropLobbyInstantMessage(senderXuid, data, size))
 			{
 				return false;
+			}
+			if (packetType == 'h')
+			{
+				return dwInstantDispatchMessage(senderXuid, controllerIndex, message, messageSize);
 			}
 			return LobbyMsg_HandleIM(controllerIndex, senderXuid, data, size);
 		}
@@ -786,15 +802,51 @@ namespace hooks {
 			return LivePresence_Serialize(a1, a2);
 		}
 
+		using tLivePresenceSerializeData = int(__fastcall*)(bool reading, void* presence, unsigned char* buffer, size_t capacity);
+		tLivePresenceSerializeData LivePresenceSerializeData = nullptr;
+
+		int __fastcall hkLivePresenceSerializeData(bool reading, void* presence, unsigned char* buffer, size_t capacity)
+		{
+			const int written = LivePresenceSerializeData(reading, presence, buffer, capacity);
+			constexpr size_t startupTimestampOffset = 20;
+			constexpr size_t startupTimestampEnd = startupTimestampOffset + sizeof(uint32_t);
+			if (!reading && Protection::IsFriendsOnly && buffer &&
+				written >= static_cast<int>(startupTimestampEnd) && capacity >= startupTimestampEnd &&
+				(buffer[0] == 1 || buffer[0] == 2))
+			{
+				memset(buffer + startupTimestampOffset, 0, sizeof(uint32_t));
+			}
+			return written;
+		}
+
+		void InstallPresencePrivacyHook()
+		{
+			if (!bo3::supported_build()) return;
+			const unsigned char prologue[] = { 0x4C, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x89, 0x44, 0x24, 0x18,
+				0x48, 0x89, 0x54, 0x24, 0x10, 0x88, 0x4C, 0x24, 0x08 };
+			const auto serializer = reinterpret_cast<void*>(REBASE(0x1E87920));
+			if (memcmp(serializer, prologue, sizeof(prologue)))
+			{
+				return;
+			}
+			MH_CreateHook(serializer, hkLivePresenceSerializeData,
+				reinterpret_cast<void**>(&LivePresenceSerializeData));
+		}
+
 		bool hkLobbyMsgRW_PrepWriteMsg(__int64 lobbyMsg, __int64 data, int length, int msgType)
 		{
 			if (LobbyMsgRW_PrepWriteMsg(lobbyMsg, data, length, msgType))
 			{
-				// ALOG("sending pkt %d", msgType);
-				if (ZBR_PREFIX_BYTE)
+				const auto passwordPrefix = static_cast<unsigned short>(Protection::PrivatePassword[1] >> 16);
+				const auto firstByte = static_cast<unsigned char>(passwordPrefix);
+				if (firstByte)
 				{
-					((void(__fastcall*)(__int64, unsigned char))PTR_MSG_WriteByte)(lobbyMsg, ZBR_PREFIX_BYTE);
-					((void(__fastcall*)(__int64, unsigned char))PTR_MSG_WriteByte)(lobbyMsg, ZBR_PREFIX_BYTE2);
+					((void(__fastcall*)(__int64, unsigned char))PTR_MSG_WriteByte)(lobbyMsg, firstByte);
+					((void(__fastcall*)(__int64, unsigned char))PTR_MSG_WriteByte)(lobbyMsg, static_cast<unsigned char>(passwordPrefix >> 8));
+					if (reinterpret_cast<const LobbyMsg*>(lobbyMsg)->msg.overflowed)
+					{
+						return false;
+					}
 				}
 				return true;
 			}
@@ -808,14 +860,17 @@ namespace hooks {
 				return false;
 			}
 
-			if (!ZBR_PREFIX_BYTE)
+			const auto* lobby = reinterpret_cast<const LobbyMsg*>(lm);
+			const auto passwordPrefix = static_cast<unsigned short>(Protection::PrivatePassword[1] >> 16);
+			const auto firstByte = static_cast<unsigned char>(passwordPrefix);
+			if (!firstByte)
 			{
 				return true;
 			}
 
 			const auto prefix1 = ((unsigned char(__fastcall*)(__int64))PTR_MSG_ReadByte)(lm);
 			const auto prefix2 = ((unsigned char(__fastcall*)(__int64))PTR_MSG_ReadByte)(lm);
-			return prefix1 == ZBR_PREFIX_BYTE && prefix2 == ZBR_PREFIX_BYTE2;
+			return !lobby->msg.overflowed && prefix1 == firstByte && prefix2 == static_cast<unsigned char>(passwordPrefix >> 8);
 		}
 
 		bool hkLobbyMsgRW_PackageInt(LobbyMsg* lobbyMsg, const char* key, __int32* val)
@@ -828,7 +883,6 @@ namespace hooks {
 
 				if (*val < LOBBY_TYPE_FIRST || *val > LOBBY_TYPE_LAST)
 				{
-					//XLOG("DROP LOBBYTYPE");
 					return false;
 				}
 			}
@@ -1259,6 +1313,7 @@ namespace hooks {
 	void ApplyHooks()
 	{
 		functions::InstallIpPrivacyHooks();
+		functions::InstallPresencePrivacyHook();
 		campaign_fixes::InstallHooks();
 		lua_symbols::InstallHooks();
 		MH_CreateHook((LPVOID)REBASE(0x1EEA560), functions::hkLobbyMsgRW_PrepWriteMsg, (LPVOID*)&LobbyMsgRW_PrepWriteMsg);

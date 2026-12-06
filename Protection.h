@@ -153,7 +153,9 @@ public:
 #define STEAMAPI_INTERFACE_GET_DLC_DOWNLOAD_PROGRESS STEAMVTO(0xB0)
 #define STEAMAPI_MATCHMAKING_GETLOBBYCHATENTRY STEAMVTO(0xD8)
 #define STEAMAPI_MATCHMAKING_CREATELOBBY STEAMVTO(0x68)
+#define STEAMAPI_NETWORKING_SENDP2PPACKET STEAMVTO(0x0)
 #define STEAMAPI_NETWORKING_READP2PPACKET STEAMVTO(0x10)
+#define STEAMAPI_NETWORKING_ACCEPTP2PSESSION STEAMVTO(0x18)
 
 // steamapi, who, inviteArg
 #define STEAMAPI_STEAMUSER_SENDINVITE STEAMVTO(0x188)
@@ -163,6 +165,3 @@ fn_name ## _fn o ## fn_name; \
 fn_return WINAPI __ ## fn_name fn_args
 #define IHOOK_INSTALL(fn_name, module__) o ## fn_name = (fn_name ## _fn)Iat_hook_::detour_iat_ptr(#fn_name, (void*)__ ## fn_name, module__);
 #define IHOOK_ORIGINAL(fn_name, fn_args) o ## fn_name fn_args
-
-#define ZBR_PREFIX_BYTE (unsigned char)((Protection::PrivatePassword[1] & 0xFF0000) >> 16)
-#define ZBR_PREFIX_BYTE2 (unsigned char)((Protection::PrivatePassword[1] & 0xFF000000) >> 24)
